@@ -285,7 +285,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
             <button class="lc-btn lc-btn-outline lc-btn-sm" onclick="stopCam()">⏹ 关闭</button>
           </div>
           <video id="videoPreview" autoplay playsinline muted></video>
-          <div id="camHint" style="margin-top:6px;font-size:12px;color:#059669;display:none">📡 摄像头画面正在实时推送给观众端（画面帧转发）</div>
+          <div id="camHint" style="margin-top:6px;font-size:12px;color:#059669;display:none">📡 摄像头画面正在实时推送给观众端（480p · 约 8 fps，直播中显示）</div>
         </div>
       </div>
 
@@ -1488,7 +1488,15 @@ function startCam() {
     throw e;
   }).then(function(stream) {
     window.__camStream = stream; window.__camOn = true;
-    document.getElementById('videoPreview').srcObject = stream;
+    // 设备被拔出/系统收回权限时，自动收尾并通知观众端撤下画面
+    try {
+      var vt = stream.getVideoTracks()[0];
+      if (vt && vt.addEventListener) vt.addEventListener('ended', function(){ if (window.__camOn) stopCam(); });
+    } catch(e) {}
+    var vp=document.getElementById('videoPreview');
+    vp.srcObject = stream;
+    // 某些浏览器/无头环境下 muted+autoplay 不会自动起播，显式 play() 后再抽帧，避免 videoWidth=0
+    if (vp.play) { try { vp.play().catch(function(){}); } catch(e) {} }
     var h=document.getElementById('camHint'); if(h) h.style.display='block';
     // 记住「开启状态 + 设备」，刷新后自动恢复（浏览器刷新会销毁媒体流）
     try {
@@ -1503,7 +1511,7 @@ function startCam() {
     startCamPush();
   }).catch(function(e){toast('摄像头启动失败: '+e.message,'err')});
 }
-function stopCam(clearPreference) {
+function stopCam(clearPreference, keepViewerFrame) {
   // changeCam() 内部调用时传 false：只是切换设备，不应忘记「刷新后恢复」的意愿
   if (clearPreference !== false) {
     try {
@@ -1512,6 +1520,10 @@ function stopCam(clearPreference) {
     } catch(e) {}
   }
   stopCamPush();
+  // 通知观众端立刻撤下画面（切换设备时传 keepViewerFrame=true，让旧画面保留到新帧到达，避免闪一下商品图）
+  if (!keepViewerFrame && ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify({type:'pub_cam_stop',data:{},timestamp:new Date().toISOString()})); } catch(e) {}
+  }
   if (window.__camStream) { window.__camStream.getTracks().forEach(function(t){t.stop()}); window.__camStream = null; }
   window.__camOn = false;
   var v=document.getElementById('videoPreview'); if(v) v.srcObject = null;
@@ -1526,26 +1538,31 @@ function restoreCamIfNeeded() {
   } catch(e) {}
 }
 function startCamPush() {
-  // 摄像头画面帧转发：离屏 canvas 抽帧 → JPEG dataURL → 经既有 WS 推给观众端（~4fps，限带宽）
+  // 摄像头画面帧转发：离屏 canvas 抽帧 → JPEG dataURL → 经既有 WS 推给观众端。
+  // 480p / 约 8fps；直接 send 不走 wsQ（否则断线时会把画面帧越堆越多），
+  // 并检查 bufferedAmount 做背压：观众端带宽不足时主动丢帧，优先保证直播控制指令不延迟。
   if (window.__camTimer || !window.__camStream) return;
   var v=document.getElementById('videoPreview');
+  var CW=480, QUALITY=0.6, MAX_BUFFERED=256*1024, INTERVAL=125;
   if (!window.__camCanvas) { window.__camCanvas=document.createElement('canvas'); window.__camCtx=window.__camCanvas.getContext('2d'); }
   window.__camTimer=setInterval(function(){
     if (!window.__camOn || !v || !v.videoWidth || !v.srcObject) return;
-    var cw=480;
+    if (!ws || ws.readyState !== 1) return;               // 断线期间不推帧，重连后自动续推
+    if (ws.bufferedAmount > MAX_BUFFERED) return;         // 发送队列积压时丢帧
+    var cw=CW;
     var ch=Math.max(270, Math.round(v.videoHeight/v.videoWidth*cw));
     var cv=window.__camCanvas; cv.width=cw; cv.height=ch;
     window.__camCtx.drawImage(v,0,0,cw,ch);
     try {
-      var frame=cv.toDataURL('image/jpeg',0.55);
-      wsSend('pub_cam_frame',{frame:frame});
+      var frame=cv.toDataURL('image/jpeg',QUALITY);
+      ws.send(JSON.stringify({type:'pub_cam_frame',data:{frame:frame},timestamp:new Date().toISOString()}));
     } catch(ex) {}
-  },250);
+  }, INTERVAL);
 }
 function stopCamPush() {
   if (window.__camTimer) { clearInterval(window.__camTimer); window.__camTimer=null; }
 }
-function changeCam() { if (window.__camOn) { stopCam(false); setTimeout(startCam, 300); } }
+function changeCam() { if (window.__camOn) { stopCam(false, true); setTimeout(startCam, 300); } }
 // Enumerate cameras，完成后恢复上次的摄像头
 navigator.mediaDevices.enumerateDevices().then(function(devices) {
   var sel = document.getElementById('camSelect');

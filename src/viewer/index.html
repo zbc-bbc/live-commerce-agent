@@ -750,6 +750,11 @@ function applyCam(){
   if(show && img.src!==assetUrl(S.cam.src)) img.src=assetUrl(S.cam.src);
   img.classList.toggle('live', show);
 }
+// 帧超时看门狗：主播异常断线/浏览器崩溃时收不到 cam_stop，
+// 每 1s 复检一次帧新鲜度，超时自动回落商品图，避免舞台永久停在最后一帧。
+setInterval(function(){
+  if (S.cam && Date.now()-S.cam.ts>=3500){ S.cam=null; applyCam(); }
+}, 1000);
 function renderStage(){
   renderTop(); renderStageBadge();
   var p = S.current || S.products.filter(function(x){return x.isOnSale}).sort(function(a,b){return a.addedTime<b.addedTime?-1:1})[0] || S.products[0] || null;
@@ -1070,6 +1075,7 @@ function handle(m){
       if(S.sheetMode==='me') renderMe();
     }
     else if (t==='cam_frame'){ S.cam={src:d.frame||'', ts:Date.now()}; applyCam(); }
+    else if (t==='cam_stop'){ S.cam=null; applyCam(); }
     else if (t==='error'){ toast((d.message||'操作失败'),'err'); }
   }catch(ex){ /* 单条消息异常不影响其它 */ }
 }

@@ -34,6 +34,12 @@ _MAX_CONCURRENT_DANMAKU_REPLIES = 3
 # 观众连接（含未登录游客）允许调用的消息类型。**白名单制：未列出的类型一律要求 host 角色。**
 # 之所以是白名单而不是黑名单 —— 旧 connect() 不带 role 即判为 host，导致全部主播专用消息
 # 对匿名裸连可达；黑名单会随以后新增的消息类型不断漏，白名单只会「默认更严」。
+# 摄像头画面帧转发（pub_cam_frame → cam_frame）：
+# 只接受 JPEG dataURL，并限制单帧长度（约 400K 字符 ≈ 300KB 图像）。
+# 50 个观众同时在线、8fps 时也不会因为一帧畸形/超大 payload 拖垮广播队列。
+_CAM_FRAME_PREFIX = "data:image/jpeg;base64,"
+_CAM_FRAME_MAX_CHARS = 400_000
+
 _VIEWER_ALLOWED: frozenset = frozenset({
     # 公开只读（数据本身就是直播间公开展示的）
     # 注意：get_stats 不在此列 —— 它含 AI 回复量、意图分、私信量等运营指标，
@@ -332,6 +338,7 @@ class LiveCommerceWebSocketManager:
     async def _cleanup_connection(self, websocket: WebSocket):
         """从管理器移除连接并清理资源（事件循环中调用）。
         注意：可能由该连接自己的发送 task 在结束时调用，因此不 cancel 当前 task。"""
+        was_host = self._roles.get(websocket) == "host"
         if websocket in self._connections:
             self._connections.remove(websocket)
         self._roles.pop(websocket, None)
@@ -352,6 +359,9 @@ class LiveCommerceWebSocketManager:
                     q.get_nowait()
             except Exception:
                 pass
+        # 主播异常断开（关标签页/崩溃）时补发 cam_stop，观众端不必等 3.5s 帧超时
+        if was_host and self._connections:
+            await self.broadcast_to("viewer", "cam_stop", {})
         logger.info(f"Live Commerce WebSocket 客户端已断开，当前连接数: {len(self._connections)}")
 
     def _cleanup_sync(self, websocket: WebSocket):
@@ -2233,8 +2243,16 @@ class LiveCommerceWebSocketManager:
                     await self._send(websocket, "send_viewer_msg_result", {"success": True})
 
             elif msg_type == "pub_cam_frame":
-                # 运营台画面帧 → 仅推给观众端连接（大帧不回灌运营台、不落库）
-                await self.broadcast_to("viewer", "cam_frame", {"frame": msg_data.get("frame", "")})
+                # 运营台画面帧 → 仅推给观众端连接（大帧不回灌运营台、不落库）。
+                # 校验格式与长度：非法帧直接丢弃，不回 error 刷屏（8fps 下错误风暴更糟）。
+                frame = msg_data.get("frame", "")
+                if (isinstance(frame, str) and 0 < len(frame) <= _CAM_FRAME_MAX_CHARS
+                        and frame.startswith(_CAM_FRAME_PREFIX)):
+                    await self.broadcast_to("viewer", "cam_frame", {"frame": frame})
+
+            elif msg_type == "pub_cam_stop":
+                # 运营台关闭摄像头 → 通知观众端立即撤下画面、回落商品图
+                await self.broadcast_to("viewer", "cam_stop", {})
 
             else:
                 await self._send(websocket, "error", {"message": f"未知消息类型: {msg_type}"})

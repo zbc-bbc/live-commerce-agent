@@ -9,19 +9,24 @@
 
 ## 复现性声明（比赛 2.2）
 
-本项目严格遵循「可复现、可验证、可审查」原则，评审可在 **10 分钟内**从零跑通全部功能：
+本项目按「**源码可获取、环境可搭建、依赖可安装、数据可重建、结果可验证**」五条标准交付。
+评审按下文 ④ 的步骤操作，可在一台普通笔记本上完成**主播运营台 + 观众 H5 直播间**的双端联调。
 
-| 声明项 | 说明 |
-| --- | --- |
-| 依赖来源 | 全部为 PyPI 公开包，无私有源、无内部镜像、无本地编译依赖 |
-| 外部服务 | **无强制外部服务**。未配置大模型时，AI 话术自动回落到内置模板，全流程仍可演示 |
-| 初始化 | 首次启动自动建库（`auth.db` / `viewers.db`）、建目录、生成演示数据，**无需手工导入 SQL** |
-| 配置 | `.env.example` 覆盖全部变量，每项均有可用默认值，复制即可运行 |
-| 数据 | 直播间数据、报告、上传文件、归档均落在项目内 `src/data/live_commerce/`，随时可删可重建 |
-| 环境 | 无 Docker、无 GPU、无数据库服务端要求；Windows / Linux / macOS 均可 |
-| 实测环境 | Windows 11 + Python 3.14.3（源码兼容 `>=3.12,<3.15`），浏览器 Chrome / Edge |
+| 声明项 | 声明内容 | 现场核验方式 |
+| --- | --- | --- |
+| 源码 | 公开仓库 <https://github.com/zbc-bbc/live-commerce-agent>，默认分支 `main` | `git remote -v`、`git log --oneline -5` |
+| 运行环境 | Python **3.12–3.14**；Windows / macOS / Linux；无需 Docker、GPU、数据库服务端 | `python --version` |
+| 依赖来源 | 全部为 PyPI 公开包，唯一清单 `requirements.txt`；无私有源、无内部镜像、无本地编译依赖 | `pip install -r requirements.txt` |
+| 外部服务 | **核心直播链路零外部依赖**；AI 文字能力可选。启动校验要求：任一模型凭证 **或** `USE_FAKE_MODEL=true` | 见 ④.5 环境变量模板 |
+| 初始化 | 首次启动自动建 `auth.db` / `viewers.db`、数据目录、12 件种子商品与模拟氛围数据，**无需手工导入 SQL** | 启动日志 + `src/data/live_commerce/data/` |
+| 数据可重建 | 账号库在项目根目录，业务数据在 `src/data/live_commerce/`；删掉后重启即恢复初始态 | 见 ④.9 重置与二次复现 |
+| 双端入口 | 主播 `/live-commerce/`，观众 `/viewer`，共用同一端口与 `/ws/live-commerce` | 浏览器双窗口 |
+| 实测环境 | Windows 11 + Python 3.14.3 + Chrome / Edge；源码兼容 `>=3.12,<3.15` | — |
 
-> 复现过程中若端口被占用、依赖安装缓慢等，见 [④ 常见问题](#常见问题)。
+> **10 分钟的含义**：网络良好时，安装依赖 3–6 分钟、配置 1 分钟、启动 1 分钟、双端验证 2 分钟。
+> 若网络较慢，可先单独执行安装步骤，再进入验证。
+>
+> 复现过程中若端口被占用、依赖安装缓慢等，见 ④.10 常见问题。
 
 ---
 
@@ -41,12 +46,13 @@ AI Agent 在后台承担话术生成、弹幕意图识别与自动回复、高�
 | Vue 3 外壳（Phase 1） | `http://<HOST>:<PORT>/app/#/login` | Vue Router + Pinia，主播/观众页通过同源 iframe 桥接 | 主播账号 | — |
 | 实时通道 | `ws://<HOST>:<PORT>/ws/live-commerce` | WebSocket 长连接 | 按握手凭据判定 | 随 Token |
 
-### 主播运营台（9 个功能页面）
+### 主播运营台（10 个功能页面）
 
 | 页面 | 能力 |
 | --- | --- |
-| 🎮 直播控制台 | 开播 / 下播、当前讲解商品切换、实时数据面板、场控智能提示 |
+| 🎮 直播控制台 | 开播 / 下播、当前讲解商品切换、摄像头画面实时转发观众端、实时数据面板、场控智能提示 |
 | 📦 商品管理 | 商品增删改、上下架、AI 生成商品图、库存与售价维护 |
+| 🧾 订单管理 | 真实订单管理、发货、退款审核、导出、AI 催付 |
 | 💬 弹幕与AI问答 | 弹幕流、意图识别、AI 回复、话术生成与一键发送 |
 | 📊 商品数据分析 | 销量 / GMV / 转化可视化（ECharts） |
 | 👥 观众列表 | 在线观众、会话明细、观众侧操作 |
@@ -65,7 +71,7 @@ AI Agent 在后台承担话术生成、弹幕意图识别与自动回复、高�
 - **角色由凭据决定，不由客户端自报**：握手时校验 JWT 的 `scope`，`host` → 主播，`viewer` → 观众，
   无 token 且未自称主播 → 游客；带了无效 / 过期 token 或自称 `host` 却无凭据，握手阶段直接拒绝（HTTP 403）。
 - **消息白名单**：观众连接只允许调用 `_VIEWER_ALLOWED` 中列出的消息类型，未列出的类型一律要求主播角色。
-- **按角色裁剪下发的数据**：主播 `init_state` 含 14 个键（统计、设置、敏感词、私信会话、告警等），
+- **按角色裁剪下发的数据**：主播 `init_state` 含 17 个键（统计、设置、私信会话、告警、真实弹幕、演示账号表等），
   观众只拿 7 个公开键（`role` / `liveStatus` / `currentProduct` / `products` / `hostProfile` / `allDanmaku` / `pinnedDanmaku`）；
   观众侧商品列表**只含已上架商品**，运营指标（AI 回复量、意图分、私信量）不下发。
 - **推送事件同样按角色裁剪**：`status_update` 剥掉 `totalAIReplies` / `totalPrivateMessages` / `totalDanmaku`；
@@ -121,7 +127,7 @@ live-commerce-agent/
 │   │   ├── ai_endpoints.py            # 大模型接入端口管理
 │   │   └── image_gen.py               # 图片生成 provider（默认 pollinations）
 │   ├── live_commerce/                 # 主播运营台前端
-│   │   ├── index.html                 # 9 个功能页面 + 左侧导航
+│   │   ├── index.html                 # 10 个功能页面 + 左侧导航
 │   │   ├── login.html                 # 登录 / 注册（/login）
 │   │   └── echarts.min.js             # 离线图表库
 │   ├── viewer/
@@ -163,49 +169,203 @@ live-commerce-agent/
 
 ---
 
-## ④ 10 分钟快速复现
+## ④ 10 分钟极速复现
 
-> 全程约 8–10 分钟：克隆 1 分钟 → 装依赖 4–6 分钟 → 配置 1 分钟 → 启动 1 分钟 → 验证 1–2 分钟。
+> **目标**：从零启动一套服务，同时打开**主播运营台**与**观众 H5 直播间**，
+> 完成「开播 → 挂商品 → 发弹幕 → 下单」的双端实时联调。
+>
+> **计时基准**：Windows 11 + Python 3.14.3 + 100 Mbps 网络。
+> 依赖下载受网络影响较大；若网络较慢，可先单独完成第 3 步安装，再开始计时。
 
-### 0. 环境准备
+### 0. 时间预算与成功标志
 
-| 项 | 要求 |
-| --- | --- |
-| Python | **3.12 – 3.14**（`python --version` 确认） |
-| Git | 任意近期版本 |
-| 端口 | 默认 `8080`（可用 `PORT` 修改） |
-| 浏览器 | Chrome / Edge 最新版 |
+| 步骤 | 操作 | 预计耗时 | 成功标志 |
+| --- | --- | --- | --- |
+| 1 | 环境自检 | < 1 分钟 | `python --version` 为 3.12–3.14 |
+| 2 | 获取代码 | < 1 分钟 | `git log` 能看到提交 |
+| 3 | 安装依赖 | 3–6 分钟 | pip 输出 `Successfully installed` |
+| 4 | 配置 `.env` | 1 分钟 | 至少一个模型凭证，或 `USE_FAKE_MODEL=true` |
+| 5 | 启动服务 | < 1 分钟 | `Application startup complete.` |
+| 6 | 双端验证 | 2 分钟 | 两端实时收到弹幕 / 状态变化 |
 
-### 1. 获取代码
+### 1. 环境准备
+
+**复现矩阵**
+
+| 项 | 最低要求 | 推荐 | 说明 |
+| --- | --- | --- | --- |
+| 操作系统 | Windows 10 / macOS 12 / Ubuntu 22.04 | Windows 11 / macOS 14 | 源码跨平台，无平台专属依赖 |
+| Python | **3.12 – 3.14** | 3.14.x | `pyproject.toml` 约束 `>=3.12,<3.15` |
+| Git | 2.30+ | 最新版 | 克隆仓库 |
+| 浏览器（主播端） | Chrome / Edge 120+ | 最新版 | 桌面端运营台 |
+| 浏览器（观众端） | Chrome / Safari / 移动端浏览器 | 手机尺寸窗口 | 移动优先 H5 |
+| Node.js | **不需要** | — | `frontend/app-dist/` 已随仓库提交；仅改 Vue 源码时才需要 |
+| Docker | **不需要** | — | 直接以 Python 进程运行 |
+| 数据库服务端 | **不需要** | — | 账号用 SQLite，业务数据用 JSON |
+| GPU | **不需要** | — | AI 调用走云端 API 或内置规则 |
+| 端口 | 8080 可用 | 8080 | 可用 `.env` 的 `PORT` 修改 |
+| 磁盘 | 3 GB 可用 | 5 GB | 依赖体积较大：本机 `.venv` 实测约 1.2 GB，另需运行时数据与报告空间 |
+| 内存 | 4 GB | 8 GB | 单进程服务 |
+
+**自检命令**
+
+```bash
+python --version     # 期望 Python 3.12.x / 3.13.x / 3.14.x
+git --version
+```
+
+Windows 若同时装了多个 Python，先用 `py -0p` 查看版本，再用明确版本号建虚拟环境：
+
+```powershell
+py -0p
+py -3.12 -m venv .venv
+```
+
+**端口检查与释放**
+
+```bash
+# Windows
+netstat -ano | findstr :8080
+
+# macOS / Linux
+lsof -i :8080
+```
+
+端口被占用时，改 `.env` 的 `PORT`（如 `8090`），后续所有 URL 与演示数据脚本的
+`--base-url` 同步修改即可。
+
+### 2. 获取代码
 
 ```bash
 git clone https://github.com/zbc-bbc/live-commerce-agent.git
 cd live-commerce-agent
+git log --oneline -3
 ```
 
-### 2. 安装依赖
+> 仓库已包含运行所需的前端产物（`src/live_commerce/`、`src/viewer/`、`frontend/app-dist/`），
+> 克隆后无需 `npm install` 即可打开两端页面。
 
-```bash
-# Windows (PowerShell / CMD)
+### 3. 创建虚拟环境并安装依赖
+
+**Windows（PowerShell / CMD）**
+
+```powershell
 python -m venv .venv
 .venv\Scripts\activate
-
-# macOS / Linux
-python3 -m venv .venv
-source .venv/bin/activate
-
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-可选（更快）：已安装 [uv](https://docs.astral.sh/uv/) 时
+**macOS / Linux**
 
 ```bash
-uv venv && uv pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 ```
 
-> 依赖较重（LangChain / LangGraph 全家桶），首次安装约 200–300 MB，请预留 5 分钟。
+> 后续所有命令都应在**已激活虚拟环境**、且**当前目录为项目根目录**的前提下执行。
+> Windows 若 `python` 指向应用商店占位程序，请改用 `py -3.12`。
 
-### 3. 配置环境变量
+**可选：使用 uv 加速**
+
+```bash
+uv venv .venv
+# 激活方式同上，然后：
+uv pip install -r requirements.txt
+```
+
+**可选：网络受限时使用公开镜像**
+
+```bash
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+> 镜像只影响下载速度，不改变依赖来源；`requirements.txt` 中没有任何私有包或本地路径。
+
+### 4. 依赖清单
+
+唯一权威清单是根目录 [`requirements.txt`](requirements.txt)，`uv.lock` 提供可选的锁定版本。
+直播电商双端实际运行所需依赖按用途分组如下：
+
+| 分组 | 包与版本约束 | 用途 |
+| --- | --- | --- |
+| Web 服务 | `fastapi ~=0.138.2`、`uvicorn[standard] ~=0.49.0`、`python-multipart >=0.0.9` | HTTP / WebSocket / 表单上传 |
+| 配置与校验 | `python-dotenv ~=1.2.2`、`pydantic ~=2.13.4`、`pydantic-settings ~=2.14.2` | `.env` 加载、请求与数据模型校验 |
+| 鉴权 | `python-jose[cryptography] >=3.3`、`passlib[bcrypt] >=1.7` | 账号鉴权兼容依赖；直播电商 JWT 实际使用标准库 HMAC-SHA256 + PBKDF2 |
+| 存储 | `aiosqlite >=0.20`、`langgraph-checkpoint-sqlite ~=3.1.0` | SQLite 账号库与 LangGraph checkpointer |
+| AI 编排 | `langchain ~=1.3.11`、`langchain-core ~=1.4.8`、`langgraph ~=1.2.7`、`langgraph-supervisor ~=0.0.31` | Agent 图、提示词、状态编排 |
+| 模型接入 | `langchain-openai ~=1.3.3`、`langchain-anthropic ~=1.4.8`、`langchain-google-genai ~=4.2.6`、`langchain-groq ~=1.1.3`、`langchain-ollama ~=1.1.0`、`langchain-aws ~=1.6.1`、`langchain-community ~=0.4.2` | 多家模型供应商适配 |
+| 检索与工具 | `langchain-chroma ~=1.1.0`、`langchain-mcp-adapters >=0.3.0`、`tiktoken >=0.13.0`、`ddgs >=9.14.4`、`duckduckgo-search >=8.1.1` | 知识库、MCP、分词与搜索工具 |
+| 可观测性（可选） | `langfuse ~=4.12`、`langsmith ~=0.9.4` | 调用链追踪；不配置也能运行 |
+| 数据处理 | `numpy ~=2.5.0`、`pandas ~=3.0.3`、`numexpr ~=2.14.1`、`pyarrow >=23.0.1`、`onnxruntime ~=1.27.0` | 向量化、数据分析与本地推理依赖 |
+| 文档解析（可选） | `pypdf ~=6.14.2`、`docx2txt ~=0.8` | 通用 Agent 的文档读取能力 |
+| 通用调试台（可选） | `streamlit ~=1.58.0` | `src/streamlit_app.py`，不参与直播业务 |
+| 其他 | `httpx ~=0.28.1`、`jiter ~=0.16.0`、`setuptools ~=82.0.1`、`pyowm ~=3.5.0` | HTTP 客户端与通用工具 |
+
+<details>
+<summary>展开完整 requirements.txt</summary>
+
+```text
+# Live Commerce Platform - Dependencies
+
+aiosqlite >=0.20
+docx2txt ~=0.8
+duckduckgo-search>=8.1.1
+fastapi ~=0.138.2
+httpx ~=0.28.1
+jiter ~=0.16.0
+langchain ~=1.3.11
+langchain-core ~=1.4.8
+langchain-community ~=0.4.2
+langchain-anthropic ~=1.4.8
+langchain-aws ~=1.6.1
+langchain-chroma ~=1.1.0
+langchain-google-genai ~=4.2.6
+langchain-google-vertexai>=3.2.4
+langchain-groq ~=1.1.3
+langchain-ollama ~=1.1.0
+langchain-openai ~=1.3.3
+langfuse ~=4.12
+langgraph ~=1.2.7
+langgraph-checkpoint-mongodb ~=0.4.0
+langgraph-checkpoint-postgres ~=3.1.0
+langgraph-checkpoint-sqlite ~=3.1.0
+langgraph-supervisor ~=0.0.31
+langsmith ~=0.9.4
+numexpr ~=2.14.1
+numpy ~=2.5.0
+onnxruntime ~= 1.27.0
+pandas ~=3.0.3
+psycopg[binary,pool] ~=3.3.4
+pyarrow >=23.0.1
+pydantic ~=2.13.4
+pydantic-settings ~=2.14.2
+pypdf ~=6.14.2
+pyowm ~=3.5.0
+python-dotenv ~=1.2.2
+setuptools ~=82.0.1
+streamlit ~=1.58.0
+tiktoken >=0.13.0
+uvicorn ~=0.49.0
+langchain-mcp-adapters>=0.3.0
+ddgs>=9.14.4
+
+# Additional required packages
+python-dotenv>=1.0
+python-multipart>=0.0.9
+python-jose[cryptography]>=3.3
+passlib[bcrypt]>=1.7
+uvicorn[standard]>=0.27
+```
+
+</details>
+
+> 开发/测试工具（`pytest`、`pytest-asyncio`、`ruff`、`mypy`、`pre-commit`）不在
+> `requirements.txt` 中，定义于 `pyproject.toml` 的 `dev` 依赖组；**复现双端不需要安装**。
+
+### 5. 环境变量模板
 
 ```bash
 # Windows
@@ -215,111 +375,245 @@ copy .env.example .env
 cp .env.example .env
 ```
 
-**最小可运行配置：全空即可启动。** 需要 AI 能力时再按需填写：
+`.env.example` 已覆盖全部变量。**最小复现只需填好下面两个小节**：
 
-| 变量 | 必填 | 默认 / 说明 |
-| --- | --- | --- |
-| `HOST` / `PORT` | 否 | `0.0.0.0` / `8080` |
-| `MODE` | 否 | 填 `dev` 开启 uvicorn 热重载；留空为普通模式 |
-| `AUTH_SECRET` | 生产必填 | 全局 Bearer 校验密钥；**留空则 API 不校验 Bearer**（演示可用，生产必须设置） |
-| `DEFAULT_MODEL` | 否 | 兜底大模型，如 `deepseek-chat`；未配置「大模型接入端口」时生效 |
-| `COMPATIBLE_MODEL` / `COMPATIBLE_API_KEY` / `COMPATIBLE_BASE_URL` | 否 | 接入任意 OpenAI-compatible 服务的三件套 |
-| `OPENAI_API_KEY` 等 | 否 | 其余厂商 Key，按需填写 |
-| `DATABASE_TYPE` | 否 | `sqlite` 或 `postgres`；不填即内存 / 默认存储 |
-| `IMAGE_PROVIDER` | 否 | 默认 `pollinations`，免费、无需 Key，用于 AI 商品图 |
+```dotenv
+# ───────────────────────────────────────────────
+# ① 服务监听（改端口后，所有 URL 与 seed 脚本 --base-url 同步修改）
+# ───────────────────────────────────────────────
+HOST=0.0.0.0
+PORT=8080
+MODE=
 
-> 主播端可在「⚙️ 直播系统设置 → 大模型接入端口」在线添加多个 OpenAI-compatible 端点并启用其一，
-> 演示时无需改 `.env` 重启。未配置任何端点时，AI 话术回落到内置模板，功能仍可完整演示。
+# ───────────────────────────────────────────────
+# ② 模型凭证：以下两种方案必须二选一，否则启动会报
+#    "At least one LLM API key must be provided."
+# ───────────────────────────────────────────────
 
-### 4. 启动服务
+# 方案 A（推荐，完整 AI 演示）：以 DeepSeek 为例
+# USE_FAKE_MODEL=false
+# DEEPSEEK_API_KEY=sk-你的key
+# DEFAULT_MODEL=deepseek-chat
+
+# 方案 B（零 Key 自检）：仅验证双端链路，AI 文本为占位内容
+USE_FAKE_MODEL=true
+
+# ───────────────────────────────────────────────
+# ③ 可选
+# ───────────────────────────────────────────────
+AUTH_SECRET=
+IMAGE_PROVIDER=pollinations
+# LOG_LEVEL=INFO
+# IMAGE_GEN_TIMEOUT=60
+```
+
+> **关于“零 Key 模式”**：`USE_FAKE_MODEL=true` 让服务在没有真实模型时也能通过启动校验。
+> 此时 AI 话术 / 弹幕回复会返回英文占位文本 `This is a test response from the fake model.`，
+> 但商品、直播、弹幕、订单、购物车、复盘等核心链路完全可用。
+>
+> **要演示中文 AI 能力**：使用方案 A，或在启动后进入运营台
+> 「⚙️ 直播系统设置 → 大模型接入端口」添加任意 OpenAI-compatible 端点并启用。
+> 运营台配置的端点优先级高于 `.env`，且支持在线切换，无需重启。
+>
+> **不要同时开启真实 Key 和 `USE_FAKE_MODEL=true`**：默认模型可能落到 fake，
+> 除非你明确希望使用占位模型。
+
+**常用变量说明**
+
+| 变量 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `HOST` | 否 | `0.0.0.0` | 监听地址；`0.0.0.0` 允许同局域网手机访问 |
+| `PORT` | 否 | `8080` | HTTP / WebSocket 共用端口 |
+| `MODE` | 否 | 空 | 填 `dev` 开启 uvicorn 热重载；运行数据与 `*.db` 已排除在重载之外 |
+| `LOG_LEVEL` | 否 | `WARNING` | 调成 `INFO` 可看到数据初始化与连接日志 |
+| `USE_FAKE_MODEL` | 二选一 | `false` | `true` = 零 Key 启动，AI 文本为占位内容 |
+| `DEFAULT_MODEL` | 否 | 自动推导 | 如 `deepseek-chat`；配置了对应供应商 Key 时可省略 |
+| `DEEPSEEK_API_KEY` | 否 | 空 | DeepSeek 凭证（推荐的中文模型方案之一） |
+| `OPENAI_API_KEY` | 否 | 空 | OpenAI 凭证 |
+| `ANTHROPIC_API_KEY` | 否 | 空 | Anthropic 凭证 |
+| `GOOGLE_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` | 否 | 空 | 其他供应商凭证 |
+| `COMPATIBLE_MODEL` / `COMPATIBLE_BASE_URL` / `COMPATIBLE_API_KEY` | 否 | 空 | 任意 OpenAI-compatible 端点三件套 |
+| `OLLAMA_MODEL` / `OLLAMA_BASE_URL` | 否 | 空 | 本地 Ollama 模型 |
+| `AUTH_SECRET` | 生产必填 | 空 | 通用 Agent API 的 Bearer 校验密钥；留空会打印告警，但**不影响主播/观众 JWT 与运营台登录** |
+| `IMAGE_PROVIDER` | 否 | `pollinations` | AI 商品图生成 provider；默认免费、无需 Key，但需联网 |
+| `IMAGE_GEN_TIMEOUT` | 否 | `60` | 单次商品图生成超时（秒） |
+| `DATABASE_TYPE` | 否 | `sqlite` | LangGraph checkpointer 存储类型；直播业务数据始终为 JSON，不受此影响 |
+| `SQLITE_DB_PATH` | 否 | `checkpoints.db` | SQLite checkpointer 文件路径 |
+| `POSTGRES_*` | 否 | 空 | 仅 `DATABASE_TYPE=postgres` 时需要 |
+| `LANGFUSE_TRACING` / `LANGFUSE_*` | 否 | 关闭 | Langfuse 调用链追踪，复现时无需配置 |
+| `LANGCHAIN_TRACING_V2` / `LANGCHAIN_API_KEY` / `LANGCHAIN_PROJECT` | 否 | 关闭 | LangSmith 调用链追踪，复现时无需配置 |
+
+> 语音相关变量（`VOICE_STT_PROVIDER` / `VOICE_TTS_PROVIDER`）只服务通用 Agent 调试台，
+> 直播电商双端不需要配置。
+
+### 6. 启动服务
+
+在项目根目录执行（确保 `.env` 位于当前目录）：
 
 ```bash
-# 在项目根目录执行（确保 .env 位于当前目录）
+# 已在 .venv 中
 python src/run_service.py
 ```
 
-正常输出（首次启动会自动建库、建目录、生成演示数据）：
+Windows 也可以直接用虚拟环境解释器，避免忘记激活：
+
+```powershell
+.venv\Scripts\python.exe src/run_service.py
+```
+
+**正常启动输出（关键行；`LOG_LEVEL=INFO` 可看到更完整的业务初始化日志）**
 
 ```text
-INFO:service.service:Agent loaded: live-commerce-agent
-INFO:service.service:Live Commerce 数据已刷新
+INFO:service.service:Live Commerce WebSocket 端点已注册
+INFO:service.service:观众端路由: /viewer
+INFO:service.service:运营台首页闸门已启用: /live-commerce/ 需登录，退出走 /logout
+INFO:service.service:登录页面路由: /login
 INFO:     Application startup complete.
 INFO:     Uvicorn running on http://0.0.0.0:8080 (Press CTRL+C to quit)
 ```
 
-### 5. 验证清单
+**首次启动会自动完成**
 
-按顺序执行，全部通过即复现成功：
+- 创建 `auth.db`（主播账号）、`viewers.db`（观众账号）、`checkpoints.db`（LangGraph 状态）；
+- 创建 `src/data/live_commerce/data/`、`reports/`、`uploads/` 等运行时目录；
+- 导入 **12 件种子商品**，并生成弹幕、评价、会话等模拟氛围数据；
+- 直播状态初始为「未开播」，等待主播在运营台点击「开始直播」。
+
+> **重启行为**：模拟氛围数据会重新生成，直播状态回到未开播；
+> 真实注册的账号、订单、评价、私信等会保留。
+> 需要完全干净的环境时，见 [④.9 重置与二次复现](#9-重置与二次复现)。
+
+**修改端口**
+
+```dotenv
+PORT=8090
+```
+
+重启后两端地址变为 `http://127.0.0.1:8090/live-commerce/` 与
+`http://127.0.0.1:8090/viewer`；WebSocket 端口同步变化。
+
+### 7. 验证：HTTP、双端与权限
+
+以下命令默认服务运行在 `8080`，示例使用 bash 语法（Git Bash / macOS / Linux）。
+Windows PowerShell 中 `curl` 可能是 `Invoke-WebRequest` 的别名，请改用 `curl.exe`，
+并注意单引号与换行续写符的差异。
+
+#### 7.1 健康检查与接口文档
 
 ```bash
-# ① 健康检查
 curl http://127.0.0.1:8080/health
 # → {"status":"ok"}
 
-# ② 接口文档（自动生成的 OpenAPI）
-# 浏览器打开 http://127.0.0.1:8080/docs
+# 浏览器打开自动生成的 OpenAPI 文档
+# http://127.0.0.1:8080/docs
+```
 
-# ③ 注册主播账号（首个注册账号自动成为 admin）
+#### 7.2 主播端：注册 → 登录 → 进入运营台
+
+```bash
+# ① 注册主播账号（数据库中的第一个账号自动成为 admin）
 curl -X POST http://127.0.0.1:8080/auth/register \
   -H "Content-Type: application/json" \
   -d '{"username":"host01","password":"host123456","email":"host01@example.com"}'
-# → 201 {"message":"Registration successful. Please log in.", ...}
+# → 201 {"message":"Registration successful. Please log in.","user":{...,"role":"admin",...}}
 
-# ④ 登录获取主播 JWT（同时下发 HttpOnly cookie 供运营台整页导航使用）
-curl -X POST http://127.0.0.1:8080/auth/login \
+# ② 登录并保存 HttpOnly cookie（运营台整页导航靠它认人）
+curl -c cookies.txt -X POST http://127.0.0.1:8080/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"host01","password":"host123456"}'
-# → {"access_token":"eyJ...","token_type":"bearer","role":"host","expires_in":604800,...}
+# → 200 {"access_token":"eyJ...","token_type":"bearer","role":"host","expires_in":604800,...}
 #    expires_in=604800 = 7 天
 
-# ⑤ 注册 / 登录观众账号（viewer JWT，24 小时）
+# ③ 带 cookie 访问运营台首页
+curl -b cookies.txt -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/live-commerce/
+# → 200
+```
+
+浏览器方式（推荐）：
+
+1. 打开 <http://127.0.0.1:8080/login> → 「注册」页签 → 注册并登录；
+2. 自动进入运营台 <http://127.0.0.1:8080/live-commerce/>；
+3. 左侧 10 个页面可切换：
+   直播控制台 / 商品管理 / 订单管理 / 弹幕与 AI 问答 / 商品数据分析 /
+   观众列表 / 私信收件箱 / 用户评价管理 / 直播复盘报告 / 直播系统设置。
+
+> 可选：`http://127.0.0.1:8080/app/#/login` 是 Vue 3 迁移外壳（Phase 1），
+> 通过同源 iframe 复用上述运营台与观众端；本次复现验收以 `/live-commerce/` + `/viewer` 为准。
+
+#### 7.3 观众端：游客态 → 注册 / 登录
+
+```bash
+# 观众注册会直接返回 viewer JWT（24 小时）
 curl -X POST http://127.0.0.1:8080/auth/viewer/register \
   -H "Content-Type: application/json" \
   -d '{"nickname":"viewer01","password":"viewer123456"}'
 # → 201 {"access_token":"eyJ...","role":"viewer","expires_in":86400,...}
 
+# 再次登录
 curl -X POST http://127.0.0.1:8080/auth/viewer/login \
   -H "Content-Type: application/json" \
   -d '{"nickname":"viewer01","password":"viewer123456"}'
 # → 200 {"access_token":"eyJ...","role":"viewer",...}
-
-# ⑥ 未登录访问运营台应被拦截
-curl -i http://127.0.0.1:8080/live-commerce/
-# → HTTP/1.1 401 Unauthorized（携带 host token 时为 200）
 ```
 
-**角色权限矩阵**（`HOST` / `VIEWER` 为上两步拿到的 `access_token`）：
+浏览器方式：
+
+1. 打开 <http://127.0.0.1:8080/viewer>，未登录时为**游客态**：可看播、浏览公开商品；
+2. 在页面内注册 / 登录观众账号后，可发弹幕、点赞、加购、下单、支付、评价、私信；
+3. 建议把窗口调成手机尺寸（DevTools → Toggle device toolbar），或同一局域网手机访问
+   `http://<本机IP>:8080/viewer`。
+
+#### 7.4 权限矩阵（必须全部符合）
+
+`HOST` / `VIEWER` 替换为上两步拿到的 `access_token`：
+
+```bash
+HOST=<host access_token>
+VIEWER=<viewer access_token>
+
+curl -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/live-commerce/                      # 401
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $VIEWER" \
+  http://127.0.0.1:8080/live-commerce/                                                            # 401
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $HOST" \
+  http://127.0.0.1:8080/live-commerce/                                                            # 200
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $VIEWER" \
+  http://127.0.0.1:8080/auth/me                                                                   # 401
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $HOST" \
+  http://127.0.0.1:8080/auth/me                                                                   # 200
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $HOST" \
+  http://127.0.0.1:8080/auth/viewer/me                                                            # 401
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $VIEWER" \
+  http://127.0.0.1:8080/auth/viewer/me                                                            # 200
+curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $VIEWER" \
+  http://127.0.0.1:8080/admin/users                                                               # 401
+```
 
 | 请求 | 携带凭据 | 预期 |
 | --- | --- | --- |
 | `GET /live-commerce/` | 无 | **401** |
 | `GET /live-commerce/` | viewer JWT | **401**（角色不符） |
 | `GET /live-commerce/` | host JWT | 200 |
-| `GET /auth/me` | viewer JWT | 401 |
+| `GET /auth/me` | viewer JWT | **401** |
 | `GET /auth/me` | host JWT | 200 |
-| `GET /auth/viewer/me` | host JWT | 401 |
+| `GET /auth/viewer/me` | host JWT | **401** |
 | `GET /auth/viewer/me` | viewer JWT | 200 |
-| `GET /admin/users` | viewer JWT | 401 |
+| `GET /admin/users` | viewer JWT | **401** |
 
-```bash
-HOST=...; VIEWER=...
-curl -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/live-commerce/
-curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $VIEWER" http://127.0.0.1:8080/live-commerce/
-curl -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $HOST"   http://127.0.0.1:8080/live-commerce/
-# 依次输出 401 / 401 / 200
-```
+#### 7.5 双窗口实时联调（核心验收）
 
-浏览器验证（推荐）：
+1. 主播端「🎮 直播控制台」点击**开始直播** → 观众端直播状态变为“直播中”；
+   点击「📷 开启」授权摄像头 → 观众端舞台实时显示主播画面（约 8 fps）；点击「⏹ 关闭」后观众端立即回落商品图；
+2. 主播端「📦 商品管理」上架 / 挂载商品 → 观众端商品横条出现该商品；
+   已下架商品不会下发给观众；
+3. 主播端「💬 弹幕与 AI 问答」发送弹幕 / 置顶 → 观众端实时收到并高亮置顶条；
+4. 观众端发弹幕 → 主播端弹幕流实时出现；
+5. 观众端点击商品 → 加购 → 下单 → 支付 → 确认收货 → 评价；
+6. 观众端发私信 → 主播端「✉️ 私信收件箱」出现未读会话；
+7. 主播端「📊 商品数据分析」随本场数据更新；下播后在「📋 直播复盘报告」生成并查看本场复盘。
 
-1. 打开 <http://127.0.0.1:8080/login> → 「注册」页签 → 注册并登录；
-2. 自动进入运营台 <http://127.0.0.1:8080/live-commerce/>，左侧 9 个页面可切换；
-3. 另开一个**手机尺寸**窗口（或手机同局域网访问 `http://<本机IP>:8080/viewer`）打开观众端；
-4. 运营台「开始直播」、上架商品、发弹幕 → 观众端实时收到；
-5. 观众端发弹幕 / 下单 / 私信 → 运营台弹幕页、控制台、私信收件箱实时收到。
+#### 7.6 WebSocket 连通性验证
 
-### 6. WebSocket 连通性验证
-
-浏览器 WS API 无法设置请求头，因此 token 走 query 参数：
+浏览器 WS API 不能设置请求头，token 走 query 参数：
 
 ```text
 ws://<HOST>:<PORT>/ws/live-commerce?token=<host JWT>      # 主播
@@ -329,13 +623,13 @@ ws://<HOST>:<PORT>/ws/live-commerce?role=viewer           # 游客（仅公开�
 
 | 连接方式 | 判定角色 | `init_state` 内容 |
 | --- | --- | --- |
-| `?token=<host JWT>` | `host` | 14 个键：统计、设置、敏感词、私信会话、告警等，商品含已下架 |
+| `?token=<host JWT>` | `host` | 17 个键：统计、设置、私信会话、告警、真实弹幕、演示账号表等；商品含已下架 |
 | `?token=<viewer JWT>` | `viewer` | 7 个键，仅公开数据；商品列表只含已上架 |
 | 无 token / `?role=viewer` | 游客 `viewer` | 同 viewer，无账号绑定 |
 | 无效 / 过期 token | — | 握手被拒（HTTP 403） |
 | 自称 `?role=host` 但无 token | — | 握手被拒（HTTP 403） |
 
-命令行快速验证（使用 `uvicorn[standard]` 已附带的 `websockets`）：
+命令行快速验证（`websockets` 随 `uvicorn[standard]` 安装）：
 
 ```python
 # ws_probe.py
@@ -356,17 +650,19 @@ async def main(token: str):
 asyncio.run(main("把上一步的 access_token 粘到这里"))
 ```
 
-预期输出：
+首次启动、种子商品未被改动时，预期输出：
 
 ```text
-# 主播 token
-role: host keys: 14 products: 14 liveStatus: ['currentStage','liveDuration','onlineCount','startTime','status','totalAIReplies','totalDanmaku','totalPrivateMessages']
-# 观众/游客
-role: viewer keys: 7 products: 14 liveStatus: ['currentStage','liveDuration','onlineCount','startTime','status']
+# 主播 token（17 个键 = 7 个公开键 + 10 个主播键）
+role: host keys: 17 products: 12 liveStatus: ['currentStage','liveDuration','onlineCount','realOnlineCount','sessionId','startTime','status','totalAIReplies','totalDanmaku','totalPrivateMessages']
+
+# 观众 / 游客（7 个公开键）
+role: viewer keys: 7 products: 12 liveStatus: ['currentStage','liveDuration','onlineCount','startTime','status']
 ```
 
-`totalAIReplies` / `totalPrivateMessages` / `totalDanmaku` 只出现在主播侧；观众侧商品列表只含已上架商品。
-观众连接调用主播专用消息（如 `start_live` / `end_live` / `get_stats` / `switch_stage`）会被拒绝：
+`totalAIReplies` / `totalPrivateMessages` / `totalDanmaku` / `realOnlineCount` 只出现在主播侧；
+观众侧商品列表只含已上架商品。观众调用主播专用消息（如 `start_live` / `end_live` /
+`get_stats` / `switch_stage`）会被拒绝：
 
 ```json
 {"type":"error","data":{"code":"forbidden","message":"无权调用: start_live"},"timestamp":"..."}
@@ -374,92 +670,120 @@ role: viewer keys: 7 products: 14 liveStatus: ['currentStage','liveDuration','on
 
 发送未知类型消息返回 `{"type":"error","data":{"message":"未知消息类型: xxx"},...}`。
 
-
-### 7. 弹幕收发与历史缓存
-
-**发送**（观众 / 主播，扁平结构，字段与比赛文档一致）：
+**弹幕消息速查**
 
 ```json
+// 发送（观众 / 主播，扁平结构；sender/role 仅为展示，身份以握手凭据为准）
 {"type":"danmaku","content":"弹幕文本","sender":"用户名","role":"viewer"}
-```
 
-- `sender` / `role` 只是展示字段，**服务端一律以握手凭据为准**，伪造无效；
-- 内部结构 `{"type":"send_danmaku","data":{"content":"..."}}` 同样可用；
-- 发送成功回 `send_danmaku_result`（含落库后的弹幕对象）。
+// 广播（服务端 → 全部在线连接）
+{"type":"new_danmaku","data":{"danmakuId":"dm_ws_...","content":"...","sender":"用户名","role":"viewer"}}
 
-**广播**：服务端把新弹幕推给直播间**全部在线连接**（主播 + 全部观众）：
-
-```json
-{"type":"new_danmaku","data":{"danmakuId":"dm_ws_...","content":"...","sender":"用户名","role":"viewer", "...":"..."},"timestamp":"..."}
-```
-
-**历史缓存**（中途进入的观众拉取本场最近 20 条）：
-
-```json
+// 拉取本场最近 20 条历史
 {"type":"get_danmaku_history","data":{"limit":20}}
 → {"type":"danmaku_history","data":{"history":[...],"pinned":{...}}}
+
+// 置顶 / 取消置顶（仅主播）
+{"type":"pin_danmaku","data":{"danmakuId":"dm_ws_..."}}
+{"type":"unpin_danmaku","data":{}}
 ```
 
-- 开播（`start_live`）时清空，之后滚动保留最近 **20** 条；`limit` 上限也是 20；
-- 新连接还会在 `init_state.allDanmaku` 里拿到最近 100 条，`pinnedDanmaku` 为当前置顶。
+### 8. 可选：生成演示观众与订单
 
-**置顶**（仅主播）：
-
-```json
-{"type":"pin_danmaku","data":{"danmakuId":"dm_ws_..."}}     → pin_danmaku_result
-{"type":"unpin_danmaku","data":{}}                          → unpin_danmaku_result
-```
-
-置顶/取消都会向主播与观众广播 `danmaku_pinned`：`{"pinned":true,"danmakuId":"...","danmaku":{...}}`。
-观众调用 `pin_danmaku` 会被角色闸门拒绝：`{"type":"error","data":{"code":"forbidden","message":"无权调用: pin_danmaku"}}`。
-
-前端表现（两端都只读广播、各自渲染，不自行改状态）：
-
-- 主播运营台「直播控制台 → 弹幕互动」：每条弹幕右侧有「置顶 / 取消置顶」按钮，卡片顶部显示当前置顶条；
-- 观众 H5：直播间商品横条下方出现固定的 `📌 置顶` 条，聊天列表里对应弹幕高亮；
-- 新连接重连后从 `init_state.pinnedDanmaku` 恢复置顶展示，开播（`start_live`）时两端同时清空。
-
-### 8. 生成演示观众与订单（可选）
-
-想让「商品数据分析 → 转化漏斗 / 阶段对比 / 商品 Top」和订单管理一打开就有真实感数据，
-可在服务启动后执行（**不是**往 JSON 里写假数字，所有记录都走线上真实链路落库）：
+需要让「商品数据分析 → 转化漏斗 / 阶段对比 / 商品 Top」和订单管理一打开就有数据时，
+可在服务启动后执行（所有记录都走线上真实链路落库，不是直接写 JSON）：
 
 ```bash
 # 默认 24 个观众：开一场新直播 → 注册/登录 → 发弹幕 → 点商品 → 加购
-# → 下单 → 支付 → 发货 → 确认收货 → 评价/申请退款
-.venv/Scripts/python.exe scripts/seed_demo_viewers.py
+# → 下单 → 支付 →（主播发货）→ 确认收货 → 评价/申请退款
+.venv/Scripts/python.exe scripts/seed_demo_viewers.py \
+  --base-url http://127.0.0.1:8080
 
 # 已经在直播中，沿用本场只补人气（不新增订单）
-.venv/Scripts/python.exe scripts/seed_demo_viewers.py --no-orders --no-start-live
-
-# 指定服务地址 / 主播账号 / 观众数量 / 观众密码
 .venv/Scripts/python.exe scripts/seed_demo_viewers.py \
-  --base-url http://127.0.0.1:8085 --host-user host01 --host-pass host123456 \
+  --base-url http://127.0.0.1:8080 --no-orders --no-start-live
+
+# 自定义主播账号 / 观众数量 / 观众密码
+.venv/Scripts/python.exe scripts/seed_demo_viewers.py \
+  --base-url http://127.0.0.1:8080 --host-user host01 --host-pass host123456 \
   --viewers 24 --password demo123456
 ```
 
-- 观众昵称与密码固定（默认 `demo123456`），重复执行会**登录复用**账号，不会每次多造一批新号；
-  可以用这些账号在观众端直接登录。演示数据主要用于观众端氛围、观众列表与模拟画像；
-  运营台的真实口径（订单管理、退款审核、本场数据总览、电商转化漏斗、本场商品 Top）
-  只统计真人账号，`demo_viewer_ids.json` 里登记的演示账号会被排除。
-- 脚本结尾打印的「本场真人数据」只含真人观众，通常会明显小于本次脚本造出的互动量
-  （演示账号按设计不计入运营台口径）。
-- **私信默认不生成**：收件箱是主播面对真人的工作台，演示账号不往里塞会话。确需演示时加
-  `--with-private-messages`；用完可停服执行
-  `scripts/purge_demo_private_messages.py` 清掉演示账号的私信（账号、订单等数据保留）。
-- 数据按**场次**统计：重新开播后「本场」会归零，需要再跑一次；历史订单、观众账号、
+> 脚本内置默认值是 `--base-url http://127.0.0.1:8085`。**按本文使用 8080 时，务必显式传
+> `--base-url`**，否则会连接失败。脚本默认主播账号为 `host01 / host123456`，与 7.2 注册的账号一致。
+
+- 演示账号昵称与密码固定（默认 `demo123456`），重复执行会**登录复用**，不会每次多造新号；
+- 运营台的真实口径（订单管理、退款审核、本场数据总览、转化漏斗、本场商品 Top）
+  只统计真人账号，`demo_viewer_ids.json` 中登记的演示账号会被排除；
+- **私信默认不生成**。确需演示时加 `--with-private-messages`，用完可停服执行
+  `scripts/purge_demo_private_messages.py` 清理；
+- 数据按**场次**统计：重新开播后「本场」归零，需要再跑一次；历史订单、观众账号、
   进场记录仍持久化在 `viewers.db` 与 `src/data/live_commerce/data/` 下。
 
-### 常见问题
+### 9. 重置与二次复现
+
+> ⚠️ 以下操作会**删除全部本地账号、订单、弹幕、评价、上传文件与报告**。
+> 演示前如需保留数据，请先备份 `auth.db`、`viewers.db` 和 `src/data/live_commerce/data/`。
+
+**① 停止服务**：在运行 `run_service.py` 的终端按 `Ctrl+C`。
+
+**② 删除运行时数据**
+
+```bash
+# Git Bash / macOS / Linux
+rm -f auth.db viewers.db checkpoints.db checkpoints.db-shm checkpoints.db-wal
+rm -rf src/data/live_commerce/data src/data/live_commerce/archives
+git checkout -- src/data/live_commerce/data src/data/live_commerce/archives
+```
+
+```powershell
+# Windows PowerShell
+Remove-Item auth.db, viewers.db, checkpoints.db* -Force -ErrorAction SilentlyContinue
+Remove-Item src/data/live_commerce/data, src/data/live_commerce/archives -Recurse -Force
+git checkout -- src/data/live_commerce/data src/data/live_commerce/archives
+```
+
+`git checkout --` 会恢复被删除的 `.gitkeep` 目录骨架；`.env` 不属于运行时数据，不会被删除。
+
+**③ 重新启动**：再次执行 `python src/run_service.py`，即回到首次启动状态
+（重新建库、导入 12 件种子商品、生成模拟氛围数据）。
+
+### 10. 常见问题
 
 | 现象 | 原因 / 解决 |
 | --- | --- |
-| `ModuleNotFoundError: No module named 'fastapi'` | 未激活虚拟环境，或用了系统 Python 3.8；确认 `python --version` ≥ 3.12 |
-| 启动报 `[WinError 10048] 端口被占用` | 改 `.env` 中 `PORT`，或结束占用进程 |
-| 访问 `/live-commerce/` 返回 401 | 未登录，属预期；先访问 `/login` 登录 |
-| 页面能开但数据为空 | 首次启动会自动生成演示数据；查看终端 `Live Commerce 数据已刷新` |
-| AI 功能无响应 | 未配置大模型端点，话术走内置模板；在「系统设置 → 大模型接入端口」添加即可 |
-| 修改 HTML 不生效 | 页面每次请求从磁盘读取，刷新即可；若开 `MODE=dev`，运行数据已排除热重载 |
+| 启动报 `Value error, At least one LLM API key must be provided.` | `.env` 中没有任何模型凭证。二选一：填写 `DEEPSEEK_API_KEY` 等真实 Key，或设置 `USE_FAKE_MODEL=true` |
+| AI 话术/回复返回英文 `This is a test response...` | 当前是零 Key 的 fake 模式。填写真实 Key，或到运营台「大模型接入端口」添加并启用端点 |
+| `ModuleNotFoundError: No module named 'fastapi'` | 未激活虚拟环境，或用了系统 Python。确认 `python --version` ≥ 3.12，且已 `activate` |
+| 启动报 `[WinError 10048] 端口被占用` | 改 `.env` 的 `PORT`，或结束占用 8080 的进程；别忘了同步修改 URL 与 seed 的 `--base-url` |
+| 访问 `/live-commerce/` 返回 401 | 未登录，属预期；先访问 `/login` 登录。观众 JWT 不能进主播端 |
+| 页面能开但数据为空 | 首次启动会自动生成数据；将 `LOG_LEVEL` 设为 `INFO` 后重启，查看是否出现数据初始化日志 |
+| 手机打不开 `/viewer` | 确认手机与电脑同一局域网；`HOST=0.0.0.0`；Windows 防火墙放行 Python；用 `http://<电脑IP>:8080/viewer`，不要用 `127.0.0.1` |
+| 修改 HTML 不生效 | 运营台页面每次请求从磁盘读取，刷新即可；`MODE=dev` 时运行数据与 `*.db` 已排除热重载 |
+| `pip install` 很慢或失败 | 确认 Python 3.12–3.14 有对应 wheel；升级 pip；网络受限时使用公开镜像；或改用 `uv` |
+| 重启后直播状态变成未开播 | 属预期：模拟氛围数据会重建、直播状态归零；真实账号/订单/评价保留 |
+| `scripts/seed_demo_viewers.py` 连接失败 | 脚本默认连 8085；按本文 8080 运行时加 `--base-url http://127.0.0.1:8080`，并确认服务已启动 |
+| 改了 `PORT` 但访问 8080 无响应 | 前端使用同源相对路径；请访问 `.env` 里配置的新端口，并确认修改后已重启服务 |
+
+### 11. 复现验收清单
+
+按顺序打勾，全部通过即复现成功：
+
+- [ ] `python --version` 在 3.12–3.14 之间；
+- [ ] `pip install -r requirements.txt` 无报错；
+- [ ] `GET /health` 返回 `{"status":"ok"}`；
+- [ ] `GET /docs` 返回 200，能看到 `/auth/*`、`/api/*` 等路由；
+- [ ] 主播账号注册成功，首账号为 `admin`；
+- [ ] 主播登录后能进入 `/live-commerce/`，左侧 10 个页面可切换；
+- [ ] 观众 `/viewer` 游客态可看播，注册/登录后可互动；
+- [ ] 权限矩阵 8 项状态码全部符合（401 / 401 / 200 / 401 / 200 / 401 / 200 / 401）；
+- [ ] WebSocket `init_state`：主播 17 键、观众 7 键，商品 12 件（未新增商品时）；
+- [ ] 主播开播 → 观众端状态实时变为“直播中”；
+- [ ] 主播发弹幕/置顶 → 观众端实时收到；观众发弹幕 → 主播端实时收到；
+- [ ] 观众端完成加购 → 下单 → 支付 → 确认收货 → 评价；
+- [ ] 观众私信 → 主播端私信收件箱出现；
+- [ ] 配置真实模型后，AI 话术/弹幕回复为中文（零 Key 模式下为占位文本，属预期）；
+- [ ] 可选：`seed_demo_viewers.py --base-url http://127.0.0.1:8080` 成功生成演示数据。
 
 ---
 
